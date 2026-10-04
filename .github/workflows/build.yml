@@ -1,0 +1,26 @@
+name: Reader checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test streaming pagination
+        run: |
+          g++ -std=c++11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude tests/reader_test.cpp -o /tmp/reader-test
+          /tmp/reader-test
+      - run: pip install platformio==6.1.18
+      - run: pio run -e e32r35t
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e32r35t-firmware
+          path: |
+            .pio/build/e32r35t/firmware.bin
+            .pio/build/e32r35t/bootloader.bin
+            .pio/build/e32r35t/partitions.bin
+          if-no-files-found: error

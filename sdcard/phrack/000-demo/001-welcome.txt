@@ -1,0 +1,41 @@
+S8N // PHRACK READER
+===================
+
+Original test article. This is not a Phrack issue.
+
+Welcome to the first E32R35T build.
+
+Copy the phrack folder to a FAT32 microSD card. Each issue is a folder; each article is a plain .txt file inside it.
+
+CONTROLS
+Library: browse articles
+Prev/Next: change page
+Font: small/large text
+Mode: wrapped/source text
+Source mode: bottom left/right pans across wide lines.
+
+Font and mode changes restart the current article in this first version.
+
+Reading position is saved after three seconds without navigation, or when leaving the article. Restart to resume it.
+
+SOURCE VIEW TEST
+
++------------------------+------------------------+------------------------+
+|       COLUMN ONE       |       COLUMN TWO       |      COLUMN THREE      |
++------------------------+------------------------+------------------------+
+
+Tabs align at eight-character stops:
+A	B	C
+123	456	789
+
+BLANK LINE TEST
+
+
+Two empty lines precede this sentence.
+
+LONG LINE TEST
+0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
+
+Touch calibration runs on first boot. To repeat it, hold BOOT for two seconds while the program is already running, then tap the corner targets.
+
+END OF TEST ARTICLE
