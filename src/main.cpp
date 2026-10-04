@@ -99,10 +99,17 @@ void showList() {
 struct SDSource {
   File &file;
   explicit SDSource(File &f) : file(f) {}
-  unsigned reads = 0;
-  int read() { if ((++reads & 1023) == 0) yield(); return file.read(); }
-  int peek() { return file.peek(); }
-  bool seek(uint32_t offset) { return file.seek(offset); }
+  uint8_t buffer[512];
+  size_t index = 0, count = 0;
+  bool refill() {
+    if (index < count) return true;
+    yield();
+    count = file.read(buffer, sizeof(buffer)); index = 0;
+    return count > 0 && count <= sizeof(buffer);
+  }
+  int read() { return refill() ? buffer[index++] : -1; }
+  int peek() { return refill() ? buffer[index] : -1; }
+  bool seek(uint32_t offset) { index = count = 0; return file.seek(offset); }
 };
 unsigned rows() { return (BOTTOM - TOP) / (8 * fontScale); }
 unsigned cols() { return (WIDTH - 8) / (6 * fontScale); }
