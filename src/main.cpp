@@ -4,22 +4,37 @@
 #include <Preferences.h>
 #include <TFT_eSPI.h>
 #include "Board.h"
+#ifdef CYD28
+#include "Cyd28Touch.h"
+touch28::Calibration panelCal{};
+#endif
 #include "Reader.h"
+#include "IssueOrder.h"
+#include <algorithm>
 
 TFT_eSPI tft;
 SPIClass sdSPI(VSPI);
 Preferences prefs;
 File article;
-constexpr uint16_t BG = 0x0841, FG = 0xBFF7, ACCENT = 0x07E0;
-constexpr int WIDTH = 320, HEIGHT = 480, TOP = 36, BOTTOM = 396;
-constexpr unsigned LIST_ROWS = 7;
+constexpr uint16_t BG = 0x0020, FG = 0xD7BA, ACCENT = 0x77ED;
+constexpr uint16_t RULE = 0x22C6, AMBER = 0xFE07;
+constexpr int WIDTH = board::width, HEIGHT = board::height, TOP = 36;
+constexpr int BOTTOM = HEIGHT - 84, READER_BAR = HEIGHT - 66;
+constexpr int LIST_BAR = HEIGHT - 50, LIST_COL = WIDTH / 3, TOOL_COL = WIDTH / 5;
+constexpr unsigned LIST_ROWS = (LIST_BAR - 22 - 42) / 48;
+constexpr int TITLE_CHARS = (WIDTH - 18) / 12;
+constexpr int bootY(int y) { return y * HEIGHT / 480; }
+constexpr int logoPixel = (WIDTH - 30) / 35;
+static_assert(LIST_ROWS > 0 && TOOL_COL >= 44, "Controls must fit the screen");
+static_assert(TOP < BOTTOM && (BOTTOM - TOP) / 8 <= 45 && (WIDTH - 8) / 6 <= 52,
+              "Reader page must fit cell buffer");
 enum class Screen { Issues, Articles, Read, Error };
 Screen screen = Screen::Issues;
 String directory = "/phrack", selectedPath;
 String entries[LIST_ROWS];
 unsigned listPage = 0, entryCount = 0;
 bool moreEntries = false, wrapped = true, dirty = false;
-uint8_t fontScale = 2;
+uint8_t fontScale = WIDTH == 240 ? 1 : 2;
 uint32_t pan = 0, changedAt = 0;
 reader::Cursor position, nextPosition, history[128];
 unsigned historyCount = 0;
@@ -40,19 +55,60 @@ void text(int x, int y, const String &s, uint16_t color = FG, int scale = 2) {
   tft.setCursor(x, y); tft.print(s);
 }
 void button(int x, int y, int w, const String &s) {
-  tft.drawRect(x, y, w, 40, ACCENT);
-  text(x + 5, y + 13, s, FG, 1);
+  tft.drawRect(x + 1, y, w - 2, 40, RULE);
+  tft.drawFastHLine(x + 1, y, 9, ACCENT);
+  text(x + (w - int(s.length()) * 6) / 2, y + 16, s, FG, 1);
 }
 String leaf(const String &path) { return path.substring(path.lastIndexOf('/') + 1); }
 void heading(const String &title) {
-  tft.fillScreen(BG); text(8, 10, title.substring(0, 25), ACCENT);
-  tft.drawFastHLine(0, 32, WIDTH, ACCENT);
+  tft.fillScreen(BG);
+  text(4, 9, ">", ACCENT);
+  text(18, 9, title.substring(0, TITLE_CHARS), FG);
+  tft.drawFastHLine(0, 32, WIDTH, RULE);
+  tft.drawFastHLine(0, 32, 32, ACCENT);
+}
+void bootScreen() {
+  // Original 5x7 masthead. The one-pixel gaps suggest a scanlined terminal.
+  static const uint8_t glyphs[][7] = {
+    {30, 17, 17, 30, 16, 16, 16},  // P
+    {17, 17, 17, 31, 17, 17, 17},  // H
+    {30, 17, 17, 30, 20, 18, 17},  // R
+    {14, 17, 17, 31, 17, 17, 17},  // A
+    {15, 16, 16, 16, 16, 16, 15},  // C
+    {17, 18, 20, 24, 20, 18, 17}   // K
+  };
+  tft.fillScreen(BG);
+  text(20, bootY(47), "S8N / ARCHIVE TERMINAL", ACCENT, 1);
+  tft.drawFastHLine(20, bootY(64), WIDTH - 40, RULE);
+  for (unsigned g = 0; g < 6; ++g) {
+    for (unsigned r = 0; r < 7; ++r) {
+      for (unsigned c = 0; c < 5; ++c) {
+        if (glyphs[g][r] & (16 >> c))
+          tft.fillRect((WIDTH - 35 * logoPixel) / 2 + (6 * g + c) * logoPixel, bootY(121) + logoPixel * r, logoPixel, logoPixel - 1, ACCENT);
+      }
+    }
+    delay(650);
+  }
+  text(20, bootY(197), "OFFLINE JOURNAL READER", FG, 1);
+  tft.drawFastHLine(20, bootY(222), WIDTH - 40, RULE);
+  text(20, bootY(261), "s8n@cyd", ACCENT, 1);
+  tft.setTextSize(1);
+  tft.setTextColor(FG, BG);
+  tft.setCursor(62, bootY(261));
+  for (const char *ch = "$ reader /phrack"; *ch; ++ch) {
+    tft.write(*ch);
+    delay(125);
+  }
+  tft.fillRect(161, bootY(261), 5, 8, AMBER);
+  text(20, bootY(291), "Opening microSD archive...", FG, 1);
+  text(20, bootY(425), board::name, ACCENT, 1);
+  text(WIDTH - 92, bootY(425), String(WIDTH) + "x" + HEIGHT + " / SD", FG, 1);
 }
 void error(const String &message) {
   article.close(); screen = Screen::Error; dirty = false;
-  heading("S8N // PHRACK");
+  heading("Archive unavailable");
   tft.setTextWrap(true); text(8, 65, message, FG, 1); tft.setTextWrap(false);
-  button(8, 428, 304, "Retry SD / library");
+  button(8, HEIGHT - 52, WIDTH - 16, "Retry SD / library");
   Serial.println(message);
 }
 void markDirty() { dirty = true; changedAt = millis(); }
@@ -64,7 +120,13 @@ void savePosition() {
   selectedPath.toCharArray(s.path, sizeof(s.path));
   if (prefs.putBytes("resume", &s, sizeof(s)) == sizeof(s)) dirty = false;
 }
-void showList() {
+enum class PageMove { First, Next, Previous };
+void showList(PageMove move = PageMove::First) {
+  bool issueList = screen == Screen::Issues;
+  bool backwards = move == PageMove::Previous;
+  String boundary;
+  if (issueList && entryCount && move != PageMove::First)
+    boundary = entries[backwards ? 0 : entryCount - 1];
   heading(screen == Screen::Issues ? "PHRACK // ISSUES" : leaf(directory));
   entryCount = 0; moreEntries = false;
   File dir = SD.open(directory);
@@ -80,21 +142,32 @@ void showList() {
       (screen == Screen::Issues ? f.isDirectory() : (!f.isDirectory() && name.endsWith(".txt")));
     f.close();
     if (!eligible) continue;
+    if (issueList) {
+      if (issues::collect(entries, entryCount, name, boundary, backwards))
+        moreEntries = true;
+      yield();
+      continue;
+    }
     if (index++ < listPage * LIST_ROWS) continue;
     if (entryCount == LIST_ROWS) { moreEntries = true; break; }
     entries[entryCount++] = name;
     yield();
   }
   dir.close();
+  if (issueList && backwards) {
+    std::reverse(entries, entries + entryCount);
+    moreEntries = true;  // The page we just came from follows this one.
+  }
   for (unsigned i = 0; i < entryCount; ++i) {
     int y = 42 + i * 48;
-    tft.drawRect(4, y, 312, 44, 0x3246);
-    text(10, y + 15, entries[i].substring(0, 25), FG, 2);
+    text(5, y + 16, screen == Screen::Issues ? "/" : ">", ACCENT, 1);
+    text(17, y + 14, entries[i].substring(0, TITLE_CHARS), FG, 2);
+    tft.drawFastHLine(5, y + 43, WIDTH - 10, RULE);
   }
   if (!entryCount) text(8, 65, "No entries. See SD setup.", FG, 1);
-  text(8, 390, "Page " + String(listPage + 1), ACCENT, 1);
-  button(4, 430, 100, screen == Screen::Issues ? "Resume" : "Issues");
-  button(110, 430, 100, "Previous"); button(216, 430, 100, "Next");
+  text(8, LIST_BAR - 22, "Page " + String(listPage + 1), ACCENT, 1);
+  button(4, LIST_BAR, LIST_COL - 6, screen == Screen::Issues ? "Resume" : "Issues");
+  button(4 + LIST_COL, LIST_BAR, LIST_COL - 6, "Previous"); button(4 + 2 * LIST_COL, LIST_BAR, LIST_COL - 6, "Next");
 }
 struct SDSource {
   File &file;
@@ -104,14 +177,17 @@ struct SDSource {
   bool refill() {
     if (index < count) return true;
     yield();
-    count = file.read(buffer, sizeof(buffer)); index = 0;
-    return count > 0 && count <= sizeof(buffer);
+    size_t bytesRead = file.read(buffer, sizeof(buffer));
+    index = 0;
+    count = bytesRead <= sizeof(buffer) ? bytesRead : 0;
+    return count != 0;
   }
   int read() { return refill() ? buffer[index++] : -1; }
   int peek() { return refill() ? buffer[index] : -1; }
   bool seek(uint32_t offset) { index = count = 0; return file.seek(offset); }
 };
-unsigned rows() { return (BOTTOM - TOP) / (8 * fontScale); }
+unsigned lineHeight() { return 8 * fontScale + (wrapped ? 2 : 0); }
+unsigned rows() { return (BOTTOM - TOP) / lineHeight(); }
 unsigned cols() { return (WIDTH - 8) / (6 * fontScale); }
 reader::Cursor calculate(reader::Cursor start, bool draw) {
   SDSource source{article};
@@ -125,15 +201,19 @@ void renderArticle() {
   nextPosition = calculate(position, true);
   for (unsigned r = 0; r < rows(); ++r) {
     cells[r][cols()] = 0;
-    text(4, TOP + r * 8 * fontScale, cells[r], FG, fontScale);
+    text(4, TOP + r * lineHeight(), cells[r], FG, fontScale);
   }
   uint32_t percent = article.size() ? uint64_t(position.offset) * 100 / article.size() : 0;
-  text(4, 399, String(percent) + "% " + (wrapped ? "WRAP" : "SOURCE") +
-    " x=" + String(pan) + (nextPosition.offset >= article.size() && !nextPosition.spaces ? " END" : ""), ACCENT, 1);
-  button(0, 414, 64, "Library"); button(64, 414, 64, "Prev");
-  button(128, 414, 64, "Next"); button(192, 414, 64, "Font"); button(256, 414, 64, "Mode");
+  text(4, BOTTOM + 3, String(percent) + "% " + (wrapped ? String("READ") : String("SOURCE x=") + String(pan)) + (nextPosition.offset >= article.size() && !nextPosition.spaces ? " END" : ""), ACCENT, 1);
+  tft.drawFastHLine(4, READER_BAR - 3, WIDTH - 8, RULE);
+  unsigned progressWidth = (WIDTH - 8) * percent / 100;
+  if (progressWidth) tft.drawFastHLine(4, READER_BAR - 3, progressWidth, ACCENT);
+  button(0, READER_BAR, TOOL_COL, "Library"); button(TOOL_COL, READER_BAR, TOOL_COL, "Prev");
+  button(2 * TOOL_COL, READER_BAR, TOOL_COL, "Next"); button(3 * TOOL_COL, READER_BAR, TOOL_COL, "Font"); button(4 * TOOL_COL, READER_BAR, TOOL_COL, wrapped ? "Source" : "Read");
   // Bottom strip: large enough for a stylus; primary navigation uses 40px buttons.
-  text(10, 463, "< PAN", ACCENT, 1); text(250, 463, "PAN >", ACCENT, 1);
+  if (!wrapped) {
+    text(10, HEIGHT - 17, "< PAN", ACCENT, 1); text(WIDTH - 70, HEIGHT - 17, "PAN >", ACCENT, 1);
+  }
 }
 bool openArticle(const String &path, bool resume) {
   savePosition(); article.close(); article = SD.open(path, FILE_READ);
@@ -174,22 +254,53 @@ void previousPage() {
   }
   markDirty(); renderArticle();
 }
-void mountCard() {
+void mountCard(bool boot = false) {
   article.close(); SD.end();
   if (!SD.begin(board::sdCS, sdSPI, 10000000)) {
     error("SD mount failed. Use a FAT32 card; insert it, then tap Retry."); return;
   }
+  if (boot) {
+    text(20, bootY(310), "SD mounted", ACCENT, 1);
+    for (unsigned blink = 0; blink < 5; ++blink) {
+      delay(500);
+      tft.fillRect(161, bootY(261), 5, 8, BG);
+      delay(500);
+      tft.fillRect(161, bootY(261), 5, 8, AMBER);
+    }
+    resumeArticle();
+    return;
+  }
   screen = Screen::Issues; directory = "/phrack"; listPage = 0; showList();
 }
 void calibrate() {
+#ifdef CYD28
+  constexpr int m = touch28::inset;
+  const int targets[][2] = {{m, m}, {WIDTH - 1 - m, m}, {m, HEIGHT - 1 - m}};
+  touch28::Point *samples[] = {&panelCal.origin, &panelCal.right, &panelCal.bottom};
+  do {
+    for (unsigned i = 0; i < 3; ++i) {
+      tft.fillScreen(BG);
+      text(16, HEIGHT / 2, "Tap each cross with the stylus", FG, 1);
+      int x = targets[i][0], y = targets[i][1];
+      tft.drawFastHLine(x - 8, y, 17, ACCENT);
+      tft.drawFastVLine(x, y - 8, 17, ACCENT);
+      while (!digitalRead(touch28::irq)) delay(10);
+      delay(50);
+      while (!touch28::raw(*samples[i])) delay(5);
+    }
+  } while (!touch28::valid(panelCal));
+  while (!digitalRead(touch28::irq)) delay(10);
+  prefs.putBytes("touch28", &panelCal, sizeof(panelCal));
+#else
   uint16_t cal[5];
   heading("TOUCH CALIBRATION");
   text(12, 180, "Tap the corner targets", FG, 1);
   tft.calibrateTouch(cal, ACCENT, BG, 15);
   prefs.putBytes("touch", cal, sizeof(cal)); tft.setTouch(cal);
+#endif
 }
 void tap(uint16_t x, uint16_t y) {
-  if (screen == Screen::Error) { if (y >= 428) mountCard(); return; }
+  if (screen == Screen::Error) { if (y >= HEIGHT - 52) mountCard(); return; }
   if (screen != Screen::Read) {
     if (y >= 42 && y < 42 + LIST_ROWS * 48) {
       unsigned i = (y - 42) / 48;
@@ -197,25 +308,25 @@ void tap(uint16_t x, uint16_t y) {
       if (screen == Screen::Issues) {
         directory = "/phrack/" + entries[i]; screen = Screen::Articles; listPage = 0; showList();
       } else openArticle(directory + "/" + entries[i], false);
-    } else if (y >= 430) {
-      if (x < 106) {
+    } else if (y >= LIST_BAR) {
+      if (x < LIST_COL) {
         if (screen == Screen::Issues) resumeArticle();
         else { screen = Screen::Issues; directory = "/phrack"; listPage = 0; showList(); }
-      } else if (x < 212 && listPage) { --listPage; showList(); }
-      else if (x >= 212 && moreEntries) { ++listPage; showList(); }
+      } else if (x < 2 * LIST_COL && listPage) { --listPage; showList(PageMove::Previous); }
+      else if (x >= 2 * LIST_COL && moreEntries) { ++listPage; showList(PageMove::Next); }
     }
     return;
   }
-  if (y >= 456) {
+  if (y >= HEIGHT - 24) {
     if (!wrapped) {
-      if (x < 160) pan = pan >= 12 ? pan - 12 : 0;
+      if (x < WIDTH / 2) pan = pan >= 12 ? pan - 12 : 0;
       else if (pan < 1000000) pan += 12;
       markDirty(); renderArticle();
     }
     return;
   }
-  if (y < 414) return;
-  switch (x / 64) {
+  if (y < READER_BAR) return;
+  switch (x / TOOL_COL) {
     case 0: savePosition(); article.close(); screen = Screen::Articles; listPage = 0; showList(); break;
     case 1: previousPage(); break;
     case 2:
@@ -227,35 +338,50 @@ void tap(uint16_t x, uint16_t y) {
         markDirty(); renderArticle();
       }
       break;
-    case 3: fontScale = fontScale == 2 ? 1 : 2; position = {}; historyCount = 0;
+    case 3: fontScale = fontScale == 2 ? 1 : 2; historyCount = 0;
       markDirty(); renderArticle(); break;
-    case 4: wrapped = !wrapped; position = {}; historyCount = 0; pan = 0;
+    case 4: wrapped = !wrapped; historyCount = 0; pan = 0;
       markDirty(); renderArticle(); break;
   }
 }
 void setup() {
   Serial.begin(115200);
   pinMode(board::boot, INPUT_PULLUP);
-  for (int pin : {15, 33, board::sdCS, board::externalSpiCS, board::audioEnable, 22, 16, 17}) {
+#ifdef CYD28
+  touch28::begin();
+#endif
+  for (int pin : board::idleHighPins) {
     pinMode(pin, OUTPUT); digitalWrite(pin, HIGH);
   }
   pinMode(board::backlight, OUTPUT); digitalWrite(board::backlight, LOW);
   tft.init(); tft.setRotation(0); tft.setTextWrap(false);
   digitalWrite(board::backlight, HIGH);
   prefs.begin("phrack", false);
+#ifdef CYD28
+  if (prefs.getBytesLength("touch28") != sizeof(panelCal) ||
+      prefs.getBytes("touch28", &panelCal, sizeof(panelCal)) != sizeof(panelCal) ||
+      !touch28::valid(panelCal)) calibrate();
+#else
   if (prefs.getBytesLength("touch") == 10) {
     uint16_t cal[5]; prefs.getBytes("touch", cal, sizeof(cal)); tft.setTouch(cal);
   } else calibrate();
+#endif
   sdSPI.begin(board::sdClock, board::sdMiso, board::sdMosi, board::sdCS);
-  mountCard();
-  if (screen != Screen::Error) resumeArticle();
-  Serial.println("S8N Phrack reader: E32R35T / ST7796 / HSPI touch / VSPI SD");
+  bootScreen();
+  mountCard(true);
+  Serial.printf("S8N Phrack reader: %s / %dx%d\n", board::name, WIDTH, HEIGHT);
 }
 void loop() {
   static bool held = false, calibrated = false;
   static uint32_t lastTouch = 0, bootAt = 0;
   uint16_t x, y;
-  if (tft.getTouch(&x, &y)) {
+#ifdef CYD28
+  touch28::Point rawPoint;
+  bool touched = touch28::raw(rawPoint) && touch28::mapPoint(panelCal, rawPoint, x, y);
+#else
+  bool touched = tft.getTouch(&x, &y);
+#endif
+  if (touched) {
     lastTouch = millis();
     if (!held) { held = true; if (x < WIDTH && y < HEIGHT) tap(x, y); }
   } else if (millis() - lastTouch > 120) held = false;

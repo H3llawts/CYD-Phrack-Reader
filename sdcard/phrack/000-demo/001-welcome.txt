@@ -3,7 +3,7 @@ S8N // PHRACK READER
 
 Original test article. This is not a Phrack issue.
 
-Welcome to the first E32R35T build.
+Welcome to the offline archive.
 
 Copy the phrack folder to a FAT32 microSD card. Each issue is a folder; each article is a plain .txt file inside it.
 
@@ -11,10 +11,10 @@ CONTROLS
 Library: browse articles
 Prev/Next: change page
 Font: small/large text
-Mode: wrapped/source text
+Source / Read: switch between original columns and wrapped prose
 Source mode: bottom left/right pans across wide lines.
 
-Font and mode changes restart the current article in this first version.
+Change font size or switch views to keep reading from the current position.
 
 Reading position is saved after three seconds without navigation, or when leaving the article. Restart to resume it.
 

@@ -1,72 +1,73 @@
-# S8N CYD Phrack Reader
+# S8N Phrack Reader
 
-Fresh-start offline reader for the **LCDWIKI E32R35T 3.5-inch resistive-touch ESP32 board**. Hardware profile comes from the supplied E32R35T/E32N35T V1.0 specification. See [hardware pin mapping](docs/HARDWARE.md).
+Read plain-text issues of Phrack offline on an ESP32 touchscreen. Copy your issues to a microSD card, tap an article, and the reader remembers where you left off. **Read** wraps prose at word boundaries. **Source** preserves columns for ASCII art, tables, and code.
 
-**Early firmware: requires on-device verification.** E32N35T (no touch), capacitive-touch CYDs, and other display controllers are not supported by this profile.
+## Download for your board
 
-## Implemented
+Match the model on the back of the board first. Each ZIP includes a first-install BIN, an update BIN, checksums, flash instructions, and an original sample article.
 
-- Portrait issue → article browser, seven entries per screen.
-- Streamed plain text from microSD with fixed-size page memory; no PSRAM requirement.
-- Monospace small/large fonts; character-wrapped reading and source view with horizontal pan.
-- Tabs expanded to eight-character stops; blank lines and LF/CRLF line endings retained.
-- First-boot touch calibration stored in NVS.
-- Last-article resume with cursor, display mode, font size, and horizontal position.
-- Original sample article and automated pagination tests.
-- GitHub Actions compile check and firmware component artifacts.
+| Board | Display | Download |
+|---|---|---|
+| LCDWIKI **E32R35T** | 3.5″ · ST7796 · 320×480 | [E32R35T ZIP](downloads/phrack-reader-e32r35t.zip) |
+| LCDWIKI **E32R28T** | 2.8″ · ILI9341V · 240×320 | [E32R28T ZIP](downloads/phrack-reader-e32r28t.zip) |
+| ESP32-2432S028R **USB-C only**, ILI9341 revision | 2.8″ · 240×320 | [USB-C CYD ZIP](downloads/phrack-reader-cyd28_usbc.zip) |
+| ESP32-2432S028R **USB-C + micro-USB**, ST7789 revision | 2.8″ · 240×320 | [Dual-USB CYD ZIP](downloads/phrack-reader-cyd28_dual.zip) |
 
-## Build and flash
+The 3.5″ LCDWIKI reader has been used on hardware. All three 2.8″ profiles have compiled and passed software checks. Physical display and touch verification for those profiles is pending. These builds use resistive touch. [Board wiring](docs/HARDWARE.md)
 
-Install PlatformIO (VS Code PlatformIO extension, or Python CLI). Open this repository as the project, connect the board by a USB data cable, then:
+## Flash and open your first issue
+
+1. Unzip the download. Connect the board with a USB **data** cable. In an ESP32 serial flasher, select **ESP32** and the board's serial port.
+2. **First install:** write the file ending in `-full.bin` at **`0x0`**. This replaces the installed firmware and resets reader settings. **Updating this reader on the same board:** write `-app.bin` at **`0x10000`** with **Erase All off** to keep calibration and reading position.
+3. Copy the ZIP's **`phrack` folder** to the root of a **FAT32 microSD** card. Insert it and reset the board.
+4. Tap the calibration targets with a stylus. After the terminal boot screen, open **000-demo → 001-welcome.txt**. Later boots resume the last article.
+
+If you use the command line, this example flashes the full image for the LCDWIKI 2.8″. Substitute your board's filename and serial port.
+
+```sh
+python -m pip install esptool==4.8.1
+python -m esptool --chip esp32 --port COM5 write_flash 0x0 e32r28t-full.bin
+```
+
+## Put issues on the card
+
+Each folder directly under `/phrack` is one issue. Put plain ASCII text files with a lowercase `.txt` extension directly inside it. The supplied demo lets you try the reader before adding articles from your own collection.
+
+```text
+/phrack/
+  000-demo/001-welcome.txt
+  phrack01/001-introduction.txt
+  phrack01/002-article.txt
+  phrack02/001-introduction.txt
+  phrack10/001-introduction.txt
+```
+
+Issue numbers sort naturally across pages, so `phrack02` comes before `phrack10`. Articles within an issue appear in the card's directory order. Keep each name under 200 bytes and the full article path under 240 bytes for resume.
+
+## Reading controls
+
+| Tap | What happens |
+|---|---|
+| **Source / Read** | Switch between original columns and word-wrapped prose. In Source, the two pan controls move 12 columns at a time. |
+| **Font** | Toggle text size and keep the current reading position. |
+| **Prev / Next** | Turn the page. |
+| **Library** | Save your place and return to the article list. |
+
+The reader also saves after three seconds without navigation. If taps land off target, hold **BOOT** for two seconds while the reader is running to recalibrate. If the library is empty, check that the card contains `/phrack/<issue>/<article>.txt`, then retry.
+
+## Build from source
+
+From the repository root, use the PlatformIO target matching your download. The four targets are `e32r35t`, `e32r28t`, `cyd28_usbc`, and `cyd28_dual`.
 
 ```sh
 python -m pip install platformio==6.1.18
-python -m platformio run -e e32r35t
-python -m platformio run -e e32r35t -t upload
-python -m platformio device monitor -b 115200
+python -m platformio run -e e32r28t
+python -m platformio run -e e32r28t -t upload
 ```
 
-PlatformIO selects the port automatically; use `--upload-port COM5` or your actual serial device if needed. Upload installs the matching bootloader, partition table, boot_app0, and application at their proper offsets. The CI `firmware.bin` is an application image, **not a merged image to flash at 0x0**. Use PlatformIO upload for initial installation.
-
-## SD card
-
-Use a FAT32 microSD card. Copy the contents of `sdcard/` to its root, preserving this layout:
-
-```text
-/phrack/000-demo/001-welcome.txt
-/phrack/001/001-introduction.txt
-/phrack/001/002-article.txt
-```
-
-Only issue directories immediately under `/phrack` and lowercase `.txt` files immediately inside each issue are listed. Names beginning with `.` are skipped. Keep each name below 200 bytes and the complete article path below 240 bytes. Directory order currently follows the SD filesystem's enumeration order; numeric prefixes help identify entries but do not enforce sorting.
-
-Add plain-text Phrack articles obtained separately; this repository does not bundle the Phrack archive. No HTML conversion or automatic archive downloader is included yet. ASCII is supported; non-ASCII/control bytes other than tab and line endings appear as `?`.
-
-## First boot and controls
-
-1. Insert the card and power on.
-2. Tap the calibration targets with a stylus.
-3. Select an issue, then an article. Subsequent boots resume the last article.
-4. Use Library, Prev, Next, Font, and Mode along the bottom.
-5. In SOURCE mode, the bottom `< PAN` and `PAN >` controls move horizontally by 12 columns.
-
-Font or mode changes currently restart the article. Hold **BOOT for two seconds while the application is running** to recalibrate. Do not hold BOOT during reset unless entering the ESP32 bootloader.
-
-Position saves after three seconds without navigation and immediately when returning to the library. Abrupt power loss before saving can lose the newest position. Only the most recent article is remembered; separate bookmarks are planned. Replacing an article with a different-size file resets its position; same-size edits are not detected. Previous-page navigation after resume may rescan from the beginning, so it can be slower on long files. SD removal during reading is not supported; reinsert and restart if needed.
-
-## Validation
-
-Run the host pagination tests:
+To create the same style of install ZIP after building, run `python tools/package_firmware.py e32r28t`. The host tests cover pagination, resume, source panning, and issue order across pages.
 
 ```sh
-g++ -std=c++11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude tests/reader_test.cpp -o /tmp/reader-test
+g++ -std=c++11 -Wall -Wextra -Werror -Iinclude tests/reader_test.cpp -o /tmp/reader-test
 /tmp/reader-test
 ```
-
-Tests exercise CRLF, blank lines, tabs spanning pages, saved cursor continuation, EOF, source-mode pan, and a 2 MiB article. Check the repository Actions tab for the firmware build result.
-
-On-device gate: confirm display colors/orientation, all touch targets, SD mounting, every sample article page, source panning, and resume after a power cycle. Test missing/empty cards and missing saved files. Software tests cannot verify physical wiring, panel initialization, touch alignment, or SD signal integrity.
-
-## Next
-
-Hardware bring-up first; then sorted issue metadata, article titles, archive preparation, bookmarks, word wrapping, and search. No Wi-Fi setup is required for reading.

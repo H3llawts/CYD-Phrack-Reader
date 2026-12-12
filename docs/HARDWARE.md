@@ -1,32 +1,18 @@
-# Initial board: LCDWIKI E32R35T
+# Hardware profiles
 
-Source: user-supplied **E32R35T_E32N35T_Specification_V1.0.pdf**, LCDWIKI / QDtech, August 15 2024. Controller details: pages 3, 5-6. Pin allocation: pages 9-10 (visually checked).
+All four targets use a classic ESP32, 4 MB flash, portrait SPI display, XPT2046 resistive touch, and a microSD slot. Match the LCDWIKI model marking before considering the connector layout of a 2432S028R.
 
-The initial firmware assumes **E32R35T resistive touch**. E32N35T has no touchscreen and cannot use this touchscreen UI. This configuration is not a universal 3.5-inch CYD profile.
+| Target | Display driver | Backlight | Touch bus |
+|---|---|---:|---|
+| `e32r35t` · LCDWIKI E32R35T | ST7796, 320×480 | GPIO27 | Display HSPI, CS33 |
+| `e32r28t` · LCDWIKI E32R28T | ILI9341V, 240×320 | GPIO21 | Separate pins, CS33 |
+| `cyd28_usbc` · 2432S028R USB-C only | ILI9341 alternate initialization, inversion on | GPIO21 | Separate pins, CS33 |
+| `cyd28_dual` · 2432S028R dual USB | ST7789, BGR, inversion off | GPIO21 | Separate pins, CS33 |
 
-- ESP32-WROOM-32E, 4 MB flash, no PSRAM required.
-- 320 x 480 ST7796U display; TFT_eSPI ST7796 driver.
-- XPT2046 resistive touch, sharing the display's SPI bus.
+The display uses SCLK14, MOSI13, MISO12, CS15, and DC2. Reset follows ESP32 EN. The SD card uses SCLK18, MOSI23, MISO19, and CS5. Backlight enable is active high.
 
-| Signal | GPIO |
-|---|---:|
-| Display CS | 15 |
-| Display DC | 2 |
-| Display/touch SCK | 14 |
-| Display/touch MOSI | 13 |
-| Display/touch MISO | 12 |
-| Backlight, active high | 27 |
-| Display reset | Shared EN; configured as -1 |
-| Touch CS | 33 |
-| Touch IRQ | 36 (unused; polling) |
-| SD CS | 5 |
-| SD SCK | 18 |
-| SD MOSI | 23 |
-| SD MISO | 19 |
-| External SPI CS | 21 (held high) |
-| Amplifier enable | 4 (held high to disable) |
-| BOOT | 0 |
+The 3.5″ board uses TFT_eSPI's shared-bus touch calibration. The 2.8″ boards use SCLK25, MOSI32, MISO39, CS33, and IRQ36 for touch. Three calibration points map raw samples to the panel, including swapped or inverted axes. The firmware stores calibration in ESP32 NVS.
 
-Display/touch use HSPI; SD uses VSPI. Start with a conservative 27 MHz display clock and 10 MHz SD clock. RGB LEDs are held off. Battery percentage is deliberately not implemented: the PDF identifies GPIO34 but does not establish the resistor-divider ratio needed for a reliable reading.
+For LCDWIKI boards, the manufacturer's resistive-touch specifications list the panel controllers and pin assignments. [E32R28T specifications](https://www.lcdwiki.com/res/E32R28T/E32R28T_E32N28T_Specification_V1.0.pdf) · [E32R35T board information](https://www.lcdwiki.com/3.5inch_ESP32-32E_Display)
 
-The TFT_eSPI shared-SPI XPT2046 calibration API is used directly. Library source: https://github.com/Bodmer/TFT_eSPI and its examples/Generic/Touch_calibrate example. Dependencies are pinned in platformio.ini.
+For the 2432S028R family, check the actual controller when the board revision is uncertain. [Board profiles](https://github.com/rzeldent/platformio-espressif32-sunton) · [Dual-USB display settings](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display/tree/main/DisplayConfig/CYD2USB)
